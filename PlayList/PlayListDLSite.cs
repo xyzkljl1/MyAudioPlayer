@@ -832,10 +832,10 @@ namespace MyAudioPlayer.PlayList
                 return;
             }
 
-            if (offset > 0)
-                MoveCurrentNext();
-            else
-                MoveCurrentPrevious();
+            if (!EnsureWorkLoaded(currentWorkIndex))
+                return;
+            if (!TryMoveWithinCurrentWork(nodes[currentWorkIndex], offset))
+                SetCurrentToWork((currentWorkIndex + offset + nodes.Count) % nodes.Count);
         }
 
         public override void MoveToFirst()
@@ -843,6 +843,29 @@ namespace MyAudioPlayer.PlayList
             if (nodes.Count == 0)
                 return;
             SetCurrentToWork(0);
+        }
+
+        public override bool TryMovePlayback(int offset, bool startFromBoundary)
+        {
+            if (searchQuery.Length == 0)
+                return base.TryMovePlayback(offset, startFromBoundary);
+
+            int visibleWorkIndex = !startFromBoundary && IsValidWorkIndex(currentWorkIndex)
+                ? GetVisibleWorkIndex(nodes[currentWorkIndex]) : -1;
+            if (visibleWorkIndex >= 0)
+            {
+                if (!EnsureWorkLoaded(currentWorkIndex))
+                    return false;
+                if (TryMoveWithinCurrentWork(nodes[currentWorkIndex], offset))
+                    return true;
+            }
+
+            var next = FindSearchWork(visibleWorkIndex, offset);
+            int nextIndex = next is null ? -1 : nodes.IndexOf(next);
+            if (!IsValidWorkIndex(nextIndex))
+                return false;
+            SetCurrentToWork(nextIndex);
+            return true;
         }
 
         public void RefreshMainControl()
@@ -1793,34 +1816,41 @@ namespace MyAudioPlayer.PlayList
         public override string SessionPath { get { return rootDir.FullName; } }
         public override string? CurrentSessionItemPath { get { return GetCurrentWorkRootPath(); } }
 
-        private void MoveCurrentNext()
+        private int GetVisibleWorkIndex(Node node) =>
+            workItems.TryGetValue(node, out var item) ? visibleItems.IndexOf(item) : -1;
+
+        private Node? FindSearchWork(int visibleWorkIndex, int offset, Node? excluded = null)
         {
-            if (!EnsureWorkLoaded(currentWorkIndex))
-                return;
-            var node = nodes[currentWorkIndex];
-            if (TryResolveCurrentFileIndexes(node, out var fileSetIndex, out var fileIndex))
+            int count = visibleItems.Count;
+            if (count == 0)
+                return null;
+
+            int index = visibleWorkIndex < 0
+                ? (offset > 0 ? 0 : count - 1)
+                : (visibleWorkIndex + offset + count) % count;
+            for (int remaining = count; remaining > 0; remaining--)
             {
-                if (TryFindNextFileInWork(node, fileSetIndex, fileIndex + 1, out var nextFileSetIndex, out var nextFileIndex))
-                {
-                    SetCurrentToFile(currentWorkIndex, nextFileSetIndex, nextFileIndex);
-                    return;
-                }
+                var item = visibleItems[index];
+                if (item.IsWork && item.work is Node work && work != excluded)
+                    return work;
+                index = (index + offset + count) % count;
             }
-            SetCurrentToWork((currentWorkIndex + 1) % nodes.Count);
+            return null;
         }
 
-        private void MoveCurrentPrevious()
+        private bool TryMoveWithinCurrentWork(Node node, int offset)
         {
-            if (!EnsureWorkLoaded(currentWorkIndex))
-                return;
-            var node = nodes[currentWorkIndex];
-            if (TryResolveCurrentFileIndexes(node, out var fileSetIndex, out var fileIndex)
-                && TryFindPreviousFileInWork(node, fileSetIndex, fileIndex - 1, out var prevFileSetIndex, out var prevFileIndex))
-            {
-                SetCurrentToFile(currentWorkIndex, prevFileSetIndex, prevFileIndex);
-                return;
-            }
-            SetCurrentToWork((currentWorkIndex - 1 + nodes.Count) % nodes.Count);
+            if (!TryResolveCurrentFileIndexes(node, out var fileSetIndex, out var fileIndex))
+                return false;
+
+            int targetSetIndex, targetFileIndex;
+            bool found = offset > 0
+                ? TryFindNextFileInWork(node, fileSetIndex, fileIndex + offset, out targetSetIndex, out targetFileIndex)
+                : TryFindPreviousFileInWork(node, fileSetIndex, fileIndex + offset, out targetSetIndex, out targetFileIndex);
+            if (!found)
+                return false;
+            SetCurrentToFile(currentWorkIndex, targetSetIndex, targetFileIndex);
+            return true;
         }
 
         private bool TryFindNextFileInWork(Node node, int fileSetIndex, int fileIndex, out int nextFileSetIndex, out int nextFileIndex)
@@ -2130,14 +2160,21 @@ namespace MyAudioPlayer.PlayList
                 return;
 
             var node = nodes[index];
+            bool wasCurrent = currentWorkIndex == index;
+            bool useSearchResults = searchQuery.Length > 0;
+            var nextResult = wasCurrent && useSearchResults
+                ? FindSearchWork(GetVisibleWorkIndex(node), 1, excluded: node) : null;
             RemoveWorkTreeItem(node);
             nodes.RemoveAt(index);
             RebuildVisibleItems();
             worksListView.Invalidate();
 
-            if (currentWorkIndex == index)
+            if (wasCurrent)
             {
-                currentWorkIndex = nodes.Count == 0 ? -1 : index % nodes.Count;
+                if (useSearchResults)
+                    currentWorkIndex = nextResult is null ? -1 : nodes.IndexOf(nextResult);
+                else
+                    currentWorkIndex = nodes.Count == 0 ? -1 : index % nodes.Count;
                 currentFileSetIndex = 0;
                 currentFileIndex = 0;
                 currentCursorKind = IsValidWorkIndex(currentWorkIndex) ? CursorKind.Work : CursorKind.None;

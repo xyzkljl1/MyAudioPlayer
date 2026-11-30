@@ -24,6 +24,14 @@ namespace MyAudioPlayer.PlayList
         //移动到下N/上N首
         public virtual void MoveCurrent(int offset) { }
         public virtual void MoveToFirst() { MoveCurrent(1); }
+        public virtual bool TryMovePlayback(int offset, bool startFromBoundary)
+        {
+            if (startFromBoundary)
+                MoveToFirst();
+            else
+                MoveCurrent(offset);
+            return true;
+        }
         //获取显示list内容的控件
         public abstract Control GetMainControl();
         //获取当前应当播放的文件

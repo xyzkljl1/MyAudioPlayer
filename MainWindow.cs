@@ -181,10 +181,8 @@ namespace MyAudioPlayer
             if (playList is null)
                 return;
 
-            if (shouldStartPlayback)
-                playList.MoveToFirst();
-            else
-                playList.MoveCurrent(offset);
+            if (!playList.TryMovePlayback(offset, shouldStartPlayback))
+                return;
             if (ReloadCurrentFile(playList) && shouldStartPlayback)
                 Play();
         }
@@ -762,7 +760,11 @@ namespace MyAudioPlayer
                 if (playList is null)
                     return;
                 //下一曲
-                playList.MoveCurrent(1);
+                if (!playList.TryMovePlayback(1, startFromBoundary: false))
+                {
+                    RefreshPlayButton();
+                    return;
+                }
                 if (ReloadCurrentFile(playList))
                     Play();
             });
