@@ -1361,6 +1361,8 @@ namespace MyAudioPlayer.PlayList
             if (!item.IsWork || item.work is null)
                 return;
 
+            var expandedFileSets = item.children.Where(child => child.expanded)
+                .Select(child => child.fileSet).ToHashSet(ReferenceEqualityComparer.Instance);
             item.children.Clear();
             if (item.work.type == Node.NodeType.SingleFile)
             {
@@ -1371,6 +1373,7 @@ namespace MyAudioPlayer.PlayList
             foreach (var fileSet in item.work.fileSets)
             {
                 var fileSetItem = CreateFileSetItem(fileSet, item);
+                fileSetItem.expanded = expandedFileSets.Contains(fileSet);
                 foreach (var file in fileSet.files)
                     fileSetItem.children.Add(CreateFileItem(file, fileSetItem));
                 item.children.Add(fileSetItem);
