@@ -173,6 +173,7 @@ namespace MyAudioPlayer.PlayList
 
         public static Regex workNameRegex = new Regex("^[RVBJ]{0,2}(?<number>[0-9]{3,8})");
         public static Regex seriesNameRegex = new Regex("^S ");
+        private const string DeletedDirectoryName = "deleted";
         private const string SearchTagFileName = "content_tags.txt";
         private const int ScanPublishBatchSize = 500;
         // Z:\ASMR_ReliableR benchmark, 36,891 works / 566,674 files:
@@ -339,6 +340,9 @@ namespace MyAudioPlayer.PlayList
 
             MountFileEditEvent(_begin, _end);
             ReloadFromLocal(false, restoreCurrentPath);
+            var cleanupTimer = new System.Threading.Timer(_ => CleanupExpiredDeletedWorks(DateTime.UtcNow),
+                null, TimeSpan.Zero, TimeSpan.FromDays(1));
+            mainControl.Disposed += (_, _) => cleanupTimer.Dispose();
         }
 
         public override void ApplyTheme(PlayerTheme theme)
@@ -1985,6 +1989,41 @@ namespace MyAudioPlayer.PlayList
             DeleteWorkAt(GetSelectedOrDisplayedWorkIndex());
         }
 
+        private void CleanupExpiredDeletedWorks(DateTime nowUtc)
+        {
+            string deletedPath = Path.Combine(rootDir.FullName, DeletedDirectoryName);
+            try
+            {
+                var deletedDir = new DirectoryInfo(deletedPath);
+                if (!deletedDir.Exists || IsReparsePoint(deletedDir))
+                    return;
+
+                foreach (var workDir in deletedDir.EnumerateDirectories())
+                {
+                    if (workDir.Exists && IsDeletedWorkExpired(workDir.LastWriteTimeUtc, nowUtc))
+                        workDir.Delete(recursive: true);
+                }
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"Cannot clean up {deletedPath}: {e.Message}");
+            }
+        }
+
+        private static bool IsReparsePoint(DirectoryInfo directory)
+            => (directory.Attributes & FileAttributes.ReparsePoint) != 0;
+
+        private static bool IsDeletedWorkExpired(DateTime movedUtc, DateTime nowUtc)
+            => movedUtc < nowUtc && movedUtc.ToLocalTime().AddMonths(1).ToUniversalTime() < nowUtc;
+
+        private void MoveWorkToDeleted(DirectoryInfo source)
+        {
+            var deletedDir = Directory.CreateDirectory(Path.Combine(rootDir.FullName, DeletedDirectoryName));
+            string destination = Path.Combine(deletedDir.FullName, source.Name);
+            Directory.SetLastWriteTimeUtc(source.FullName, DateTime.UtcNow);
+            Directory.Move(source.FullName, destination);
+        }
+
         private void FavSelectedWork()
         {
             FavWorkAt(GetSelectedOrDisplayedWorkIndex());
@@ -2006,7 +2045,7 @@ namespace MyAudioPlayer.PlayList
                 var fileInfo = node.fileSets[0].files[0].fileInfo;
                 if (fileInfo.Exists)
                 {
-                    var destdir = Path.Combine(rootDir.FullName, "deleted");
+                    var destdir = Path.Combine(rootDir.FullName, DeletedDirectoryName);
                     if (!Directory.Exists(destdir))
                         Directory.CreateDirectory(destdir);
                     fileInfo.MoveTo(Path.Combine(destdir, fileInfo.Name));
@@ -2016,10 +2055,7 @@ namespace MyAudioPlayer.PlayList
             {
                 try
                 {
-                    var destdir = Path.Combine(rootDir.FullName, "deleted");
-                    if (!Directory.Exists(destdir))
-                        Directory.CreateDirectory(destdir);
-                    Directory.Move(node.rootRir.FullName, Path.Combine(destdir, node.rootRir.Name));
+                    MoveWorkToDeleted(node.rootRir);
                     MarkEliminated(node);
                 }
                 catch (Exception e)
